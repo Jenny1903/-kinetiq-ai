@@ -1,9 +1,5 @@
 import { NextFunction, Request, Response } from 'express';
 
-/**
- * Standard error shape used across every endpoint in the API, per the PRD:
- * { "error": { "code": string, "message": string } }
- */
 export class ApiError extends Error {
   statusCode: number;
   code: string;
@@ -33,7 +29,6 @@ export function errorHandler(
     return;
   }
 
-  // Never leak stack traces / internals to the client.
   console.error('Unhandled error:', err);
   res.status(500).json({
     error: { code: 'INTERNAL_SERVER_ERROR', message: 'Something went wrong. Please try again.' },
