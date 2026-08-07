@@ -3,14 +3,6 @@ import { AuthService } from '../../src/modules/auth/auth.service';
 import { hashPassword } from '../../src/modules/auth/password.utils';
 import { ApiError } from '../../src/middleware/errorHandler';
 
-/**
- * A minimal fake Prisma client - just enough of the shape AuthService
- * actually calls. This lets us test real business logic (duplicate email,
- * wrong password, token rotation) without a live Postgres connection -
- * which matters here because this sandbox can't reach one anyway, but it's
- * also just good practice: unit tests for business logic shouldn't need a
- * real database at all.
- */
 function createMockPrisma() {
   const users = new Map<string, any>();
   const refreshTokens = new Map<string, any>();
@@ -68,7 +60,7 @@ describe('AuthService', () => {
       expect(result.user.email).toBe('new@example.com');
       expect(result.accessToken).toBeTruthy();
       expect(result.refreshToken).toBeTruthy();
-      //password hash should never leak onto the returned user object
+      // password hash should never leak onto the returned user object
       expect((result.user as any).passwordHash).toBeUndefined();
     });
 
