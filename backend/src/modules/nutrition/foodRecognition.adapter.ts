@@ -12,7 +12,7 @@ export interface DetectedFoodItem {
 
 export interface FoodRecognitionResult {
   items: DetectedFoodItem[];
-  rawProviderResponse: unknown; // kept for debugging, never sent to the client as-is
+  rawProviderResponse: unknown; //kept for debugging
 }
 
 export interface FoodRecognitionAdapter {
@@ -22,7 +22,7 @@ export interface FoodRecognitionAdapter {
 export class NotConfiguredFoodRecognitionAdapter implements FoodRecognitionAdapter {
   async recognizeFood(_imageUrl: string): Promise<FoodRecognitionResult> {
     throw new Error(
-      'Food recognition provider not yet configured. See Day 0/Day 14 TODO in this file.',
+      'Food recognition provider not yet configured.'
     );
   }
 }
