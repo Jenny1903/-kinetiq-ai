@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import { prisma } from '../../config/db';
 import { AuthService } from './auth.service';
-import { LoginInput, Refreshment, RegisterInput } from './auth.schemas';
+import { LoginInput, RefreshInput, RegisterInput } from './auth.schemas';
 
 const authService = new AuthService(prisma);
 

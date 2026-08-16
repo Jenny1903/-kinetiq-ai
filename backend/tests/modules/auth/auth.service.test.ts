@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { AuthService } from '../../src/modules/auth/auth.service';
-import { hashPassword } from '../../src/modules/auth/password.utils';
-import { ApiError } from '../../src/middleware/errorHandler';
+import { AuthService } from '../../../src/modules/auth/auth.service';
+import { hashPassword } from '../../../src/modules/auth/password.utils';
+import { ApiError } from '../../../src/middleware/errorHandler';
 
 function createMockPrisma() {
   const users = new Map<string, any>();

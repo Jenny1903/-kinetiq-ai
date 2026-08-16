@@ -2,7 +2,9 @@ import cors from 'cors';
 import express, { Express, Request, Response } from 'express';
 import helmet from 'helmet';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
-// import { authRouter } from './modules/auth/auth.routes';
+import { authRouter } from './modules/auth/auth.routes';
+import { usersRouter } from './modules/users/users.routes';
+import { workoutsRouter } from './modules/workouts/workouts.routes';
 
 export function createApp(): Express {
   const app = express();
@@ -15,8 +17,8 @@ export function createApp(): Express {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
   });
 
-//   app.use('/api/v1/auth', authRouter);
-  app.use('/api/v1/auth');
+  app.use('/api/v1/auth', authRouter);
+  app.use('/api/v1/auth', usersRouter);
   app.use(notFoundHandler);
   app.use(errorHandler);
 

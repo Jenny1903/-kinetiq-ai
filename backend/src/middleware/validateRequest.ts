@@ -14,5 +14,5 @@ export function validateBody(schema: ZodSchema) {
             }
         req.body = result.data;
         next();
-        }
-    }
+    };
+}
