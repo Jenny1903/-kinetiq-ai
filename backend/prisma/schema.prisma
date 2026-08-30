@@ -1,6 +1,5 @@
 // Prisma schema for Kinetiq AI.
-// Run `npm run prisma:migrate -- --name <description>` after any change here
-// to generate + apply the SQL migration automatically.
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
 
 generator client {
   provider = "prisma-client-js"
@@ -10,6 +9,8 @@ datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
 }
+
+// ============ ENUMS ============
 
 enum Role {
   user
@@ -42,39 +43,97 @@ enum EquipmentAccess {
   full_gym
 }
 
+enum DietType {
+  omnivore
+  vegetarian
+  vegan
+  keto
+  paleo
+  low_carb
+}
+
+enum MuscleGroup {
+  chest
+  back
+  shoulders
+  biceps
+  triceps
+  forearms
+  legs
+  quads
+  hamstrings
+  glutes
+  calves
+  core
+  full_body
+}
+
+enum ExerciseDifficulty {
+  beginner
+  intermediate
+  advanced
+}
+
+enum EquipmentType {
+  bodyweight
+  barbell
+  dumbbell
+  kettlebell
+  cable
+  machine
+  resistance_band
+  medicine_ball
+}
+
+enum MealType {
+  breakfast
+  lunch
+  dinner
+  snack
+}
+
+// ============ CORE USER MODELS ============
+
 model User {
   id            String   @id @default(uuid())
   email         String   @unique
-  passwordHash  String?  @map("password_hash") // nullable when oauthProvider is set
-  oauthProvider String?  @map("oauth_provider") // 'google' | 'apple' | null
+  passwordHash  String?  @map("password_hash")
+  oauthProvider String?  @map("oauth_provider")
   oauthId       String?  @map("oauth_id")
   role          Role     @default(user)
   isActive      Boolean  @default(true) @map("is_active")
   createdAt     DateTime @default(now()) @map("created_at")
   updatedAt     DateTime @updatedAt @map("updated_at")
-  refreshTokens RefreshToken[]
 
-  profile UserProfile?
+  profile               UserProfile?
+  dietaryPreference     DietaryPreference?
+  target                UserTarget?
+  refreshTokens         RefreshToken[]
+  workoutSessions       WorkoutSession[]
+  workoutProgressions   WorkoutProgression[]
+  mealPlans            MealPlan[]
+  mealLogs             MealLog[]
+  foodRecognitionLogs  FoodRecognitionLog[]
 
   @@index([email])
   @@map("users")
 }
 
 model UserProfile {
-  id              String           @id @default(uuid())
-  userId          String           @unique @map("user_id")
-  age             Int?
-  gender          Gender?
-  heightCm        Decimal?         @map("height_cm") @db.Decimal(5, 2)
-  weightKg        Decimal?         @map("weight_kg") @db.Decimal(5, 2)
-  fitnessLevel    FitnessLevel?    @map("fitness_level")
-  goal            Goal?
-  activityLevel   String?          @map("activity_level")
-  equipmentAccess EquipmentAccess? @map("equipment_access")
-  sessionMinutes  Int?             @map("session_minutes")
-  daysPerWeek     Int?             @map("days_per_week")
-  createdAt       DateTime         @default(now()) @map("created_at")
-  updatedAt       DateTime         @updatedAt @map("updated_at")
+  id              String   @id @default(uuid())
+  userId          String   @unique @map("user_id")
+  age             Int
+  gender          Gender
+  heightCm        Int      @map("height_cm")
+  weightKg        Float    @map("weight_kg")
+  fitnessLevel    FitnessLevel @map("fitness_level")
+  goal            Goal
+  activityLevel   String   @map("activity_level")
+  equipmentAccess EquipmentAccess @map("equipment_access")
+  sessionMinutes  Int      @map("session_minutes")
+  daysPerWeek     Int      @map("days_per_week")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -82,13 +141,241 @@ model UserProfile {
   @@map("user_profiles")
 }
 
+model DietaryPreference {
+  id              String   @id @default(uuid())
+  userId          String   @unique @map("user_id")
+  dietType        DietType @map("diet_type")
+  allergies       String[]
+  restrictions    String[]
+  mealsPerDay     Int      @map("meals_per_day") @default(3)
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("dietary_preferences")
+}
+
+model UserTarget {
+  id                  String   @id @default(uuid())
+  userId              String   @unique @map("user_id")
+  bmr                 Int
+  tdee                Int
+  targetCalories      Int      @map("target_calories")
+  targetProteinG      Int      @map("target_protein_g")
+  targetCarbsG        Int      @map("target_carbs_g")
+  targetFatG          Int      @map("target_fat_g")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("user_targets")
+}
+
 model RefreshToken {
   id        String   @id @default(uuid())
-  tokenHash String   @unique @map("token_hash")
   userId    String   @map("user_id")
-  createdAt DateTime @default(now()) @map("created_at")
+  tokenHash String   @unique @map("token_hash")
   expiresAt DateTime @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@index([userId])
   @@map("refresh_tokens")
+}
+
+// ============ EXERCISE & WORKOUT MODELS ============
+
+model Exercise {
+  id              String              @id @default(uuid())
+  name            String
+  description     String?
+  muscleGroups    MuscleGroup[]
+  difficulty      ExerciseDifficulty
+  equipment       EquipmentType[]
+  repRange        String?             @map("rep_range")
+  restSeconds     Int?                @map("rest_seconds")
+  videoUrl        String?             @map("video_url")
+  notes           String?
+  createdAt       DateTime            @default(now()) @map("created_at")
+  updatedAt       DateTime            @updatedAt @map("updated_at")
+
+  sessionLogs      SessionExerciseLog[]
+  progressions     WorkoutProgression[]
+
+  @@index([difficulty])
+  @@map("exercises")
+}
+
+model WorkoutSession {
+  id              String   @id @default(uuid())
+  userId          String   @map("user_id")
+  workoutDate     DateTime @map("workout_date")
+  splitFocus      String   @map("split_focus")
+  completedAt     DateTime? @map("completed_at")
+  durationMinutes Int?     @map("duration_minutes")
+  notes           String?
+  exercises       SessionExerciseLog[]
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, workoutDate])
+  @@map("workout_sessions")
+}
+
+model SessionExerciseLog {
+  id              String   @id @default(uuid())
+  sessionId       String   @map("session_id")
+  exerciseId      String   @map("exercise_id")
+  plannedSets     Int      @map("planned_sets")
+  plannedReps     String   @map("planned_reps")
+  completedSets   Int?     @map("completed_sets")
+  actualReps      String?  @map("actual_reps")
+  weight          Decimal?
+  rpe             Int?
+  notes           String?
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  session WorkoutSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  exercise Exercise @relation(fields: [exerciseId], references: [id], onDelete: Restrict)
+
+  @@index([sessionId])
+  @@index([exerciseId])
+  @@map("session_exercise_logs")
+}
+
+model WorkoutProgression {
+  id              String   @id @default(uuid())
+  userId          String   @map("user_id")
+  exerciseId      String   @map("exercise_id")
+  lastWeight      Decimal  @map("last_weight")
+  currentWeight   Decimal  @map("current_weight")
+  progressionDate DateTime @map("progression_date")
+  reason          String
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  exercise Exercise @relation(fields: [exerciseId], references: [id], onDelete: Restrict)
+
+  @@index([userId, exerciseId])
+  @@map("workout_progressions")
+}
+
+// ============ NUTRITION & MEAL MODELS ============
+
+model Recipe {
+  id              String   @id @default(uuid())
+  name            String
+  description     String?
+  ingredients     String[] // ["2 cups rice", "3 chicken breasts"]
+  instructions    String?
+  servings        Int      @default(1)
+  caloriesPerServing Int  @map("calories_per_serving")
+  proteinG        Int      @map("protein_g")
+  carbsG          Int      @map("carbs_g")
+  fatG            Int      @map("fat_g")
+  prepTimeMinutes Int?     @map("prep_time_minutes")
+  cookTimeMinutes Int?     @map("cook_time_minutes")
+  dietType        DietType @map("diet_type")
+  imageUrl        String?  @map("image_url")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  mealLogs MealLog[]
+
+  @@index([dietType])
+  @@map("recipes")
+}
+
+model Meal {
+  id              String   @id @default(uuid())
+  recipeId        String?  @map("recipe_id")
+  mealType        MealType @map("meal_type")
+  name            String
+  caloriesTotal   Int      @map("calories_total")
+  proteinG        Int      @map("protein_g")
+  carbsG          Int      @map("carbs_g")
+  fatG            Int      @map("fat_g")
+  servings        Float    @default(1)
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  recipe Recipe? @relation(fields: [recipeId], references: [id], onDelete: SetNull)
+
+  @@index([mealType])
+  @@map("meals")
+}
+
+model MealPlan {
+  id              String   @id @default(uuid())
+  userId          String   @map("user_id")
+  planStartDate   DateTime @map("plan_start_date")
+  planEndDate     DateTime @map("plan_end_date")
+  dailyCalories   Int      @map("daily_calories")
+  dailyProteinG   Int      @map("daily_protein_g")
+  dailyCarbsG     Int      @map("daily_carbs_g")
+  dailyFatG       Int      @map("daily_fat_g")
+  meals           MealLog[]
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, planStartDate])
+  @@map("meal_plans")
+}
+
+model MealLog {
+  id              String   @id @default(uuid())
+  mealPlanId      String?  @map("meal_plan_id")
+  userId          String   @map("user_id")
+  mealId          String?  @map("meal_id")
+  recipeId        String?  @map("recipe_id")
+  mealDate        DateTime @map("meal_date")
+  mealType        MealType @map("meal_type")
+  caloriesLogged  Int      @map("calories_logged")
+  proteinLogged   Int      @map("protein_logged")
+  carbsLogged     Int      @map("carbs_logged")
+  fatLogged       Int      @map("fat_logged")
+  servings        Float    @default(1)
+  notes           String?
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mealPlan MealPlan? @relation(fields: [mealPlanId], references: [id], onDelete: SetNull)
+  meal Meal? @relation(fields: [mealId], references: [id], onDelete: SetNull)
+  recipe Recipe? @relation(fields: [recipeId], references: [id], onDelete: SetNull)
+
+  @@index([userId, mealDate])
+  @@index([mealPlanId])
+  @@map("meal_logs")
+}
+
+model FoodRecognitionLog {
+  id              String   @id @default(uuid())
+  userId          String   @map("user_id")
+  imageUrl        String   @map("image_url")
+  recognizedItems String[] @map("recognized_items") // ["chicken", "rice", "broccoli"]
+  caloriesEstimate Int     @map("calories_estimate")
+  proteinEstimate Int      @map("protein_estimate")
+  carbsEstimate   Int      @map("carbs_estimate")
+  fatEstimate     Int      @map("fat_estimate")
+  confidence      Float    @default(0.5) // 0.0-1.0
+  apiProvider     String   @map("api_provider") // "logmeal", "caloriemania", "google_vision"
+  isLogged        Boolean  @default(false) @map("is_logged")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("food_recognition_logs")
 }
