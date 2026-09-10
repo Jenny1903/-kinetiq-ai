@@ -37,7 +37,7 @@ export async function recognizeWithLogMeal(imageUrl: string): Promise<FoodRecogn
      const foods: RecognizedFood[] = [];
 
      //stacking the items in an empty array above
-     for ( const item of item ) { // Looping through raw API array
+     for ( const item of items) { // Looping through raw API array
          foods.push({ //adding it into local clean array
              name: item.name || 'Unknown',
              calories: item.nutrition?.calories || 0,
