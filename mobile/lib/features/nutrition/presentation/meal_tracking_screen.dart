@@ -40,16 +40,23 @@ class _MealTrackingScreenState extends ConsumerState<MealTrackingScreen> {
     int totalCarbs = _todaysMeals.fold(0, (sum, m) => sum + m.carbs);
     int totalFat = _todaysMeals.fold(0, (sum, m) => sum + m.fat);
 
-    final caloriePercent = (totalCals / dailyCalories * 100).clamp(0, 100);
-    final proteinPercent = (totalProtein / dailyProtein * 100).clamp(0, 100);
-    final carbsPercent = (totalCarbs / dailyCarbs * 100).clamp(0, 100);
-    final fatPercent = (totalFat / dailyFat * 100).clamp(0, 100);
+    final caloriePercent = (totalCals / dailyCalories * 100).clamp(0, 100).toDouble();
+    final proteinPercent = (totalProtein / dailyProtein * 100).clamp(0, 100).toDouble();
+    final carbsPercent = (totalCarbs / dailyCarbs * 100).clamp(0, 100).toDouble();
+    final fatPercent = (totalFat / dailyFat * 100).clamp(0, 100).toDouble();
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Meal Tracking'),
-        subtitle: Text(
-          '${_selectedDate.month}/${_selectedDate.day}/${_selectedDate.year}',
+        title: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Meal Tracking'),
+            Text(
+              '${_selectedDate.month}/${_selectedDate.day}/${_selectedDate.year}',
+               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.normal),
+            ),
+          ],
         ),
       ),
       body: SingleChildScrollView(
