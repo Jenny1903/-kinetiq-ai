@@ -20,7 +20,7 @@ class _WorkoutSessionScreenState extends ConsumerState<WorkoutSessionScreen> {
   late final List<ExerciseLog> _exercises;
   bool _isSubmitting = false;
 
-  // Mock exercise data - would come from backend in real app
+  //Mock exercise data
   static final _mockExercises = [
     ExerciseLog(
       name: 'Barbell Bench Press',
@@ -39,15 +39,22 @@ class _WorkoutSessionScreenState extends ConsumerState<WorkoutSessionScreen> {
   @override
   void initState() {
     super.initState();
-    _exercises = List.from(_mockExercises);
+    _exercises = _mockExercises
+        .map((e) => ExerciseLog(
+      name: e.name,
+      plannedSets: e.plannedSets,
+      plannedReps: e.plannedReps,
+      weight: e.weight,
+    ))
+        .toList();
   }
 
   Future<void> _completeSession() async {
     setState(() => _isSubmitting = true);
 
     try {
-      // POST /workouts/sessions/:id/complete with all logged exercises
-      // This would call the backend endpoint
+      //POST /workouts/sessions/:id/complete with all logged exercises
+      //This would call the backend endpoint
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Workout completed!')),
@@ -71,15 +78,24 @@ class _WorkoutSessionScreenState extends ConsumerState<WorkoutSessionScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.splitFocus),
-        subtitle: Text('${_currentExerciseIndex + 1} / ${_exercises.length}'),
+        title: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(widget.splitFocus),
+            Text(
+                '${_currentExerciseIndex + 1} / ${_exercises.length}',
+                 style: const TextStyle(fontSize: 12, fontWeight: FontWeight.normal),
+            ),
+          ],
+        ),
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Exercise card
+            //Exercise card
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),
@@ -99,15 +115,17 @@ class _WorkoutSessionScreenState extends ConsumerState<WorkoutSessionScreen> {
             ),
             const SizedBox(height: 24),
 
-            // Logging section
+            //Logging section
             Text(
               'Log your performance',
               style: Theme.of(context).textTheme.headlineSmall,
             ),
             const SizedBox(height: 16),
 
-            // Completed sets
-            TextField(
+            //Completed sets
+            TextFormField(
+              key: ValueKey('sets_$_currentExerciseIndex'),
+              initialValue: exercise.completedSets?.toString(),
               keyboardType: TextInputType.number,
               decoration: const InputDecoration(
                 labelText: 'Sets Completed',
@@ -117,8 +135,10 @@ class _WorkoutSessionScreenState extends ConsumerState<WorkoutSessionScreen> {
             ),
             const SizedBox(height: 12),
 
-            // Actual reps per set
-            TextField(
+            //Actual reps per set
+            TextFormField(
+              key: ValueKey('reps_$_currentExerciseIndex'),
+              initialValue: exercise.actualReps,
               keyboardType: TextInputType.text,
               decoration: const InputDecoration(
                 labelText: 'Reps per Set',
@@ -128,8 +148,10 @@ class _WorkoutSessionScreenState extends ConsumerState<WorkoutSessionScreen> {
             ),
             const SizedBox(height: 12),
 
-            // Weight used
-            TextField(
+            //Weight used
+            TextFormField(
+              key: ValueKey('weight_$_currentExerciseIndex'),
+              initialValue: exercise.actualWeight?.toString(),
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(
                 labelText: 'Weight Used (kg)',
@@ -139,7 +161,7 @@ class _WorkoutSessionScreenState extends ConsumerState<WorkoutSessionScreen> {
             ),
             const SizedBox(height: 12),
 
-            // RPE (Rate of Perceived Exertion)
+            //RPE (Rate of Perceived Exertion)
             Text('Rate of Perceived Exertion (1-10):'),
             Slider(
               value: (exercise.rpe ?? 5).toDouble(),
@@ -151,7 +173,7 @@ class _WorkoutSessionScreenState extends ConsumerState<WorkoutSessionScreen> {
             ),
             const SizedBox(height: 24),
 
-            // Navigation buttons
+            //Navigation buttons
             Row(
               children: [
                 if (_currentExerciseIndex > 0)
