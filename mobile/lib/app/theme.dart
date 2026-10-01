@@ -12,7 +12,7 @@ class AppTheme {
 
   // Legacy colors (kept for compatibility)
   static const Color primary = softCobalt;
-  static const Color secondary = Color(0xFFFF7A45);     // Coral accent
+  static const Color secondary = Color(0xFFFF7A45);     //Coral accent
   static const Color background = deepNavy;              // Dark background
   static const Color surface = cleanWhite;               // White cards
   static const Color error = Color(0xFFD64545);
