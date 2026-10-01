@@ -3,7 +3,7 @@ import '../../../core/network/api_client.dart';
 import '../domain/dashboard_model.dart';
 
 class DashboardRepository {
-  final _apiClient = ApiClient();
+  final _apiClient = ApiClient.instance;
 
   /// Fetch dashboard summary for current week
   /// Endpoint: GET /api/v1/dashboard/summary
