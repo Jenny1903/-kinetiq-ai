@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mobile/app/theme.dart';
+import '../../../shared/widgets/glassmorphic_card.dart';
 
 //dashboard screen - main screen showing weekly progress and stats
-
 //layout: hero card + macro breakdown + stats + achievements
 
 class DashboardScreen extends ConsumerStatefulWidget{
@@ -135,7 +135,7 @@ class DashboardScreen extends ConsumerStatefulWidget{
             label: 'Workouts',
             value: '4',
             unit: 'of 4 this week',
-            icon: Icons.strength_rounded,
+            icon: Icons.fitness_center_rounded,
             color: AppTheme.successGreen,
           ),
         ),
@@ -146,7 +146,7 @@ class DashboardScreen extends ConsumerStatefulWidget{
             value: '19',
             unit: 'of 21 total',
             icon: Icons.restaurant_rounded,
-            color: AppTheme.coralAccent,
+            color: AppTheme.secondary,
           ),
         ),
       ],
@@ -186,7 +186,7 @@ class DashboardScreen extends ConsumerStatefulWidget{
               AchievementBadge(
                 icon: Icons.local_fire_department,
                 label: '30-Day Streak',
-                color: AppTheme.coralAccent,
+                color: AppTheme.secondary,
                 unlocked: false,
               ),
               const SizedBox(width: 20),
@@ -249,7 +249,7 @@ class DashboardScreen extends ConsumerStatefulWidget{
             icon: const Icon(Icons.camera_alt_rounded),
             label: const Text('Log Meal'),
             style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.coralAccent,
+              backgroundColor: AppTheme.secondary,
               foregroundColor: AppTheme.cleanWhite,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
