@@ -5,7 +5,7 @@ import '../../../core/storage/secure_storage.dart';
 
 class AuthRepository {
   final _apiClient = ApiClient.instance.dio;
-  final _storage = SecureStorage();
+  final _storage = SecureStorage.instance;
 
   /// Register new account - calls POST /api/v1/auth/register
   /// Returns: {user: {id, email}, accessToken, refreshToken}
