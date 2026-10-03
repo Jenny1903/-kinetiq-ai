@@ -1,14 +1,49 @@
 import 'package:dio/dio.dart';
+import 'dart:developer' as developer;
 import '../../../core/network/api_client.dart';
 import '../../../core/storage/secure_storage.dart';
-
 
 class AuthRepository {
   final _apiClient = ApiClient.instance.dio;
   final _storage = SecureStorage.instance;
 
-  /// Register new account - calls POST /api/v1/auth/register
-  /// Returns: {user: {id, email}, accessToken, refreshToken}
+  // ---------- helpers ----------
+  /// Safely converts a response body into Map<String, dynamic>.
+  /// Fixes the Map<dynamic, dynamic> return-type error.
+  Map<String, dynamic> _asJsonMap(dynamic data) {
+    if (data is Map) return Map<String, dynamic>.from(data);
+    throw Exception('Unexpected response format from server');
+  }
+
+  /// Reads tokens from a response map and stores them securely.
+  Future<void> _saveTokensFrom(Map<String, dynamic> body) async {
+    final accessToken = body['accessToken'];
+    final refreshToken = body['refreshToken'];
+
+    if (accessToken == null || refreshToken == null) {
+      // Never log the body here: it may contain tokens.
+      throw Exception('Server error: missing tokens in response');
+    }
+
+    await _storage.saveToken(
+      accessToken: accessToken.toString(),
+      refreshToken: refreshToken.toString(),
+    );
+  }
+
+  /// Backend error shape is: { error: { code, message } }
+  String _extractError(DioException e, String fallback) {
+    final data = e.response?.data;
+    if (data is Map && data['error'] is Map) {
+      final msg = (data['error'] as Map)['message'];
+      if (msg != null) return msg.toString();
+    }
+    return e.message ?? fallback;
+  }
+
+  // ---------- public API ----------
+  ///POST /api/v1/auth/register
+  ///Returns: {user: {id, email}, accessToken, refreshToken}
   Future<Map<String, dynamic>> register({
     required String email,
     required String password,
@@ -16,57 +51,27 @@ class AuthRepository {
     try {
       final response = await _apiClient.post(
         '/auth/register',
-        data: {
-          'email': email,
-          'password': password,
-        },
+        data: {'email': email, 'password': password},
       );
 
       if (response.statusCode == 201) {
-        // Handle different response formats
-        final data = response.data;
-
-        // If response is wrapped in 'data' field
-        final responseData = data is Map && data.containsKey('data')
-            ? data['data'] as Map<String, dynamic>
-            : data as Map<String, dynamic>;
-
-        // Extract tokens safely
-        final accessToken = responseData['accessToken'] ??
-            responseData['token'] ??
-            responseData['access_token'];
-
-        final refreshToken = responseData['refreshToken'] ??
-            responseData['refreshToken'] ??
-            responseData['refresh_token'];
-
-        if (accessToken == null || refreshToken == null) {
-          throw Exception('Missing tokens in response');
-        }
-
-        // Save tokens
-        await _storage.saveToken(
-          accessToken: accessToken is String ? accessToken : accessToken.toString(),
-          refreshToken: refreshToken is String ? refreshToken : refreshToken.toString(),
-        );
-
-        return responseData;
+        final body = _asJsonMap(response.data);
+        await _saveTokensFrom(body);
+        return body;
       }
 
-      throw Exception('Registration failed: ${response.statusCode}');
+      throw Exception('Registration failed with status ${response.statusCode}');
     } on DioException catch (e) {
+      developer.log('Register DioException: ${e.response?.statusCode}');
       if (e.response?.statusCode == 409) {
         throw Exception('Email already registered');
       }
-      final errorMessage = e.response?.data is Map
-          ? (e.response!.data as Map)['message'] ?? e.message
-          : e.message;
-      throw Exception('Registration error: $errorMessage');
+      throw Exception(_extractError(e, 'Registration failed'));
     }
   }
 
-  /// Login with email & password - calls POST /api/v1/auth/login
-  /// Returns: {user: {id, email}, accessToken, refreshToken}
+  /// POST /api/v1/auth/login
+  ///Returns: {user: {id, email}, accessToken, refreshToken}
   Future<Map<String, dynamic>> login({
     required String email,
     required String password,
@@ -74,95 +79,67 @@ class AuthRepository {
     try {
       final response = await _apiClient.post(
         '/auth/login',
-        data: {
-          'email': email,
-          'password': password,
-        },
+        data: {'email': email, 'password': password},
       );
 
       if (response.statusCode == 200) {
-        final data = response.data;
-
-        final responseData = data is Map && data.containsKey('data')
-            ? data['data'] as Map<String, dynamic>
-            : data as Map<String, dynamic>;
-
-        final accessToken = responseData['accessToken'] ??
-            responseData['token'] ??
-            responseData['access_token'];
-
-        final refreshToken = responseData['refreshToken'] ??
-            responseData['refreshToken'] ??
-            responseData['refresh_token'];
-
-        if (accessToken == null || refreshToken == null) {
-          throw Exception('Missing tokens in response');
-        }
-
-        await _storage.saveToken(
-          accessToken: accessToken is String ? accessToken : accessToken.toString(),
-          refreshToken: refreshToken is String ? refreshToken : refreshToken.toString(),
-        );
-
-        return responseData;
+        final body = _asJsonMap(response.data);
+        await _saveTokensFrom(body);
+        return body;
       }
 
-      throw Exception('Login failed: ${response.statusCode}');
+      throw Exception('Login failed with status ${response.statusCode}');
     } on DioException catch (e) {
+      developer.log('Login DioException: ${e.response?.statusCode}');
       if (e.response?.statusCode == 401) {
         throw Exception('Invalid email or password');
       }
-      final errorMessage = e.response?.data is Map
-          ? (e.response!.data as Map)['message'] ?? e.message
-          : e.message;
-      throw Exception('Login error: $errorMessage');
+      throw Exception(_extractError(e, 'Login failed'));
     }
   }
 
-  /// Logout - calls POST /api/v1/auth/logout
-  /// Revokes refresh tokens and clears local storage
+  ///POST /api/v1/auth/logout
+  ///Backend requires { refreshToken } in the body (it revokes that token).
   Future<void> logout() async {
     try {
-      await _apiClient.post('/auth/logout');
+      final refreshToken = await _storage.readRefreshToken();
+      if (refreshToken != null) {
+        await _apiClient.post(
+          '/auth/logout',
+          data: {'refreshToken': refreshToken},
+        );
+      }
     } catch (e) {
+      developer.log('Logout API error: $e');
       // Continue logout even if API fails
     }
 
-    // Always clear local storage
+    //Always clear local storage
     await _storage.clear();
   }
 
-  /// Refresh access token - calls POST /api/v1/auth/refresh
+  /// POST /api/v1/auth/refresh
   Future<Map<String, dynamic>> refreshToken() async {
     try {
-      final refreshToken = await _storage.readRefreshToken();
-      if (refreshToken == null) {
+      final stored = await _storage.readRefreshToken();
+      if (stored == null) {
         throw Exception('No refresh token found');
       }
 
       final response = await _apiClient.post(
         '/auth/refresh',
-        data: {
-          'refreshToken': refreshToken,
-        },
+        data: {'refreshToken': stored},
       );
 
       if (response.statusCode == 200) {
-        final data = response.data as Map<String, dynamic>;
-
-        // Save new tokens
-        await _storage.saveToken(
-          accessToken: data['accessToken'] as String,
-          refreshToken: data['refreshToken'] as String,
-        );
-
-        return data;
+        final body = _asJsonMap(response.data);
+        await _saveTokensFrom(body);
+        return body;
       }
 
       throw Exception('Token refresh failed');
     } on DioException catch (e) {
       if (e.response?.statusCode == 401) {
-        // Refresh token expired or invalid - user must login again
         await _storage.clear();
         throw Exception('Session expired. Please login again.');
       }
@@ -170,16 +147,12 @@ class AuthRepository {
     }
   }
 
-  /// Check if user is logged in
   Future<bool> isLoggedIn() async {
     final token = await _storage.readAccessToken();
     return token != null;
   }
 
-  /// Get current access token
-  Future<String?> getAccessToken() async {
-    return await _storage.readAccessToken();
-  }
+  Future<String?> getAccessToken() => _storage.readAccessToken();
 }
 
 //singleton provider
