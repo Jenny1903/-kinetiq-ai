@@ -1,7 +1,3 @@
-// Prisma schema for Kinetiq AI.
-// Run `npm run prisma:migrate -- --name <description>` after any change here
-// to generate + apply the SQL migration automatically.
-
 generator client {
   provider = "prisma-client-js"
 }
@@ -42,6 +38,50 @@ enum EquipmentAccess {
   full_gym
 }
 
+enum DietType {
+  omnivore
+  vegetarian
+  vegan
+  keto
+  paleo
+  low_carb
+}
+
+model DietaryPreference {
+  id              String   @id @default(uuid())
+  userId          String   @unique @map("user_id")
+  dietType        DietType @map("diet_type")
+  allergies       String[] // comma-separated or array of allergy strings
+  restrictions    String[] // medical restrictions, etc
+  mealsPerDay     Int      @map("meals_per_day") @default(3)
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("dietary_preferences")
+}
+
+model UserTarget {
+  id                  String   @id @default(uuid())
+  userId              String   @unique @map("user_id")
+  // BMR/TDEE calculations
+  bmr                 Int      // Basal Metabolic Rate in kcal
+  tdee                Int      // Total Daily Energy Expenditure in kcal
+  targetCalories      Int      @map("target_calories")
+  targetProteinG      Int      @map("target_protein_g")
+  targetCarbsG        Int      @map("target_carbs_g")
+  targetFatG          Int      @map("target_fat_g")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("user_targets")
+}
+
 model User {
   id            String   @id @default(uuid())
   email         String   @unique
@@ -52,9 +92,11 @@ model User {
   isActive      Boolean  @default(true) @map("is_active")
   createdAt     DateTime @default(now()) @map("created_at")
   updatedAt     DateTime @updatedAt @map("updated_at")
-  refreshTokens RefreshToken[]
 
   profile UserProfile?
+  dietaryPreference     DietaryPreference?
+  target                UserTarget?
+  refreshTokens         RefreshToken[]
 
   @@index([email])
   @@map("users")
@@ -63,7 +105,7 @@ model User {
 model RefreshToken {
   id        String    @id @default(uuid())
   userId    String    @map("user_id")
-  tokenHash String    @map("token_hash") // never store the raw token - only its SHA-256 hash
+  tokenHash String    @map("token_hash") //only its SHA-256 hash
   expiresAt DateTime  @map("expires_at")
   revokedAt DateTime? @map("revoked_at")
   createdAt DateTime  @default(now()) @map("created_at")
