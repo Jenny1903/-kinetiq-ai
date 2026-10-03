@@ -23,27 +23,45 @@ class AuthRepository {
       );
 
       if (response.statusCode == 201) {
-        final data = response.data as Map<String, dynamic>;
+        // Handle different response formats
+        final data = response.data;
 
-        // Save tokens to secure storage
-        await _storage.saveTokens(
-          accessToken: data['accessToken'] as String,
-          refreshToken: data['refreshToken'] as String,
+        // If response is wrapped in 'data' field
+        final responseData = data is Map && data.containsKey('data')
+            ? data['data'] as Map<String, dynamic>
+            : data as Map<String, dynamic>;
+
+        // Extract tokens safely
+        final accessToken = responseData['accessToken'] ??
+            responseData['token'] ??
+            responseData['access_token'];
+
+        final refreshToken = responseData['refreshToken'] ??
+            responseData['refreshToken'] ??
+            responseData['refresh_token'];
+
+        if (accessToken == null || refreshToken == null) {
+          throw Exception('Missing tokens in response');
+        }
+
+        // Save tokens
+        await _storage.saveToken(
+          accessToken: accessToken is String ? accessToken : accessToken.toString(),
+          refreshToken: refreshToken is String ? refreshToken : refreshToken.toString(),
         );
 
-        return data;
+        return responseData;
       }
 
-      throw Exception('Registration failed');
+      throw Exception('Registration failed: ${response.statusCode}');
     } on DioException catch (e) {
       if (e.response?.statusCode == 409) {
         throw Exception('Email already registered');
       }
-      if (e.response?.data is Map) {
-        final error = e.response!.data as Map<String, dynamic>;
-        throw Exception(error['message'] ?? e.message);
-      }
-      throw Exception('Network error: ${e.message}');
+      final errorMessage = e.response?.data is Map
+          ? (e.response!.data as Map)['message'] ?? e.message
+          : e.message;
+      throw Exception('Registration error: $errorMessage');
     }
   }
 
@@ -63,27 +81,41 @@ class AuthRepository {
       );
 
       if (response.statusCode == 200) {
-        final data = response.data as Map<String, dynamic>;
+        final data = response.data;
 
-        // Save tokens to secure storage
-        await _storage.saveTokens(
-          accessToken: data['accessToken'] as String,
-          refreshToken: data['refreshToken'] as String,
+        final responseData = data is Map && data.containsKey('data')
+            ? data['data'] as Map<String, dynamic>
+            : data as Map<String, dynamic>;
+
+        final accessToken = responseData['accessToken'] ??
+            responseData['token'] ??
+            responseData['access_token'];
+
+        final refreshToken = responseData['refreshToken'] ??
+            responseData['refreshToken'] ??
+            responseData['refresh_token'];
+
+        if (accessToken == null || refreshToken == null) {
+          throw Exception('Missing tokens in response');
+        }
+
+        await _storage.saveToken(
+          accessToken: accessToken is String ? accessToken : accessToken.toString(),
+          refreshToken: refreshToken is String ? refreshToken : refreshToken.toString(),
         );
 
-        return data;
+        return responseData;
       }
 
-      throw Exception('Login failed');
+      throw Exception('Login failed: ${response.statusCode}');
     } on DioException catch (e) {
       if (e.response?.statusCode == 401) {
         throw Exception('Invalid email or password');
       }
-      if (e.response?.data is Map) {
-        final error = e.response!.data as Map<String, dynamic>;
-        throw Exception(error['message'] ?? e.message);
-      }
-      throw Exception('Network error: ${e.message}');
+      final errorMessage = e.response?.data is Map
+          ? (e.response!.data as Map)['message'] ?? e.message
+          : e.message;
+      throw Exception('Login error: $errorMessage');
     }
   }
 
@@ -119,7 +151,7 @@ class AuthRepository {
         final data = response.data as Map<String, dynamic>;
 
         // Save new tokens
-        await _storage.saveTokens(
+        await _storage.saveToken(
           accessToken: data['accessToken'] as String,
           refreshToken: data['refreshToken'] as String,
         );
