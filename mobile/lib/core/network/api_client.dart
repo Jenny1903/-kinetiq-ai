@@ -2,7 +2,6 @@ import 'package:dio/dio.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:mobile/core/storage/secure_storage.dart';
 
-
 class ApiClient {
   ApiClient._internal() {
     _dio = Dio(
