@@ -1,367 +1,274 @@
-import { PrismaClient } from '@prisma/client';
+import { MealLog,PrismaClient } from '@prisma/client';
 import { db } from '../../config/db';
 
 /**
  * Computes all dashboard metrics and statistics
  * Queries: User, WorkoutSession, MealLog, UserTarget, UserProfile
  */
+Days are grouped in UTC. A user far from UTC may see a late-night meal land
+ * on the neighbouring day; handle that later by sending the user's timezone.
+ */
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const COMPLIANCE_TOLERANCE = 0.1; // within 10% of the calorie target
+
+const DEFAULT_CALORIES = 2500;
+const DEFAULT_PROTEIN_G = 150;
+const DEFAULT_CARBS_G = 250;
+const DEFAULT_FAT_G = 70;
+
+function dayKey(date: Date): string {
+  return date.toISOString().split('T')[0];
+}
+
+function utcMidnight(date: Date): Date {
+  return new Date(`${dayKey(date)}T00:00:00.000Z`);
+}
+
+//Total calories per day, keyed by YYYY-MM-DD
+function caloriesByDay(logs: MealLog[]): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const log of logs) {
+    const key = dayKey(log.mealDate);
+    map.set(key, (map.get(key) ?? 0) + log.caloriesLogged);
+  }
+  return map;
+}
+
+function isCompliant(dayCalories: number, targetCalories: number): boolean {
+  const tolerance = targetCalories * COMPLIANCE_TOLERANCE;
+  return dayCalories >= targetCalories - tolerance && dayCalories <= targetCalories + tolerance;
+}
+
+// % of logged days that landed within tolerance of the calorie target.
+function complianceRate(logs: MealLog[], targetCalories: number): number {
+  const days = caloriesByDay(logs);
+  if (days.size === 0) return 0;
+  let compliantDays = 0;
+  days.forEach((cals) => {
+    if (isCompliant(cals, targetCalories)) compliantDays++;
+  });
+  return Math.round((compliantDays / days.size) * 100);
+}
+
+///Consecutive active days ending today (or yesterday, if nothing logged yet today).
+function currentStreak(dates: Date[], now: Date): number {
+  const activeDays = new Set(dates.map(dayKey));
+  let cursor = utcMidnight(now);
+  if (!activeDays.has(dayKey(cursor))) {
+    cursor = new Date(cursor.getTime() - DAY_MS);
+  }
+  let streak = 0;
+  while (activeDays.has(dayKey(cursor))) {
+    streak++;
+    cursor = new Date(cursor.getTime() - DAY_MS);
+  }
+  return streak;
+}
 
 export class DashboardService {
-  private prisma: PrismaClient = db;
+  private prisma: PrismaClient = prisma;
 
   /**
    * Get weekly dashboard summary
    * Returns: compliance, calories, macros, workout stats, meal stats, achievements
    */
   async getWeeklySummary(userId: string) {
-    const now = new Date();
-    const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+      const now = new Date();
+      const weekAgo = new Date(now.getTime() - 7 * DAY_MS);
+      const todayStart = utcMidnight(now);
 
-    const user = await this.prisma.user.findUniqueOrThrow({
-      where: { id: userId },
-      include: {
-        profile: true,
-        target: true,
-        workoutSessions: {
+      const [user, mealLogs, completedSessions, rpeAgg, achievements] = await Promise.all([
+        this.prisma.user.findUniqueOrThrow({
+          where: { id: userId },
+          select: { target: true, profile: true, dietaryPreference: true },
+        }),
+        this.prisma.mealLog.findMany({
+          where: { userId, mealDate: { gte: weekAgo, lte: now } },
+        }),
+        this.prisma.workoutSession.findMany({
           where: {
-            workoutDate: { gte: weekAgo },
+            userId,
+            completedAt: { not: null },
+            workoutDate: { gte: weekAgo, lte: now },
           },
-        },
-        mealLogs: {
+          select: { durationMinutes: true },
+        }),
+        this.prisma.sessionExerciseLog.aggregate({
+          _avg: { rpe: true },
           where: {
-            mealDate: { gte: weekAgo },
+            rpe: { not: null },
+            session: {
+              userId,
+              completedAt: { not: null },
+              workoutDate: { gte: weekAgo, lte: now },
+            },
           },
+        }),
+        this.getAchievements(userId),
+      ]);
+
+      const dailyCalories = user.target?.targetCalories ?? DEFAULT_CALORIES;
+
+      const todayLogs = mealLogs.filter((log) => log.mealDate >= todayStart);
+      const sum = (logs: MealLog[], pick: (l: MealLog) => number) =>
+        logs.reduce((total, log) => total + pick(log), 0);
+
+      const compliance = complianceRate(mealLogs, dailyCalories);
+
+      return {
+        weeklyCompliance: compliance,
+        caloriesBurned: sum(mealLogs, (l) => l.caloriesLogged),
+        caloriesTarget: dailyCalories * 7,
+        macros: {
+          proteinCurrent: Math.round(sum(todayLogs, (l) => l.proteinLogged)),
+          proteinTarget: user.target?.targetProteinG ?? DEFAULT_PROTEIN_G,
+          carbsCurrent: Math.round(sum(todayLogs, (l) => l.carbsLogged)),
+          carbsTarget: user.target?.targetCarbsG ?? DEFAULT_CARBS_G,
+          fatCurrent: Math.round(sum(todayLogs, (l) => l.fatLogged)),
+          fatTarget: user.target?.targetFatG ?? DEFAULT_FAT_G,
         },
-      },
-    });
+        workoutStats: {
+          completed: completedSessions.length,
+          target: user.profile?.daysPerWeek ?? 4,
+          totalMinutes: completedSessions.reduce((total, s) => total + (s.durationMinutes ?? 0), 0),
+          averageRPE: Math.round((rpeAgg._avg.rpe ?? 0) * 10) / 10,
+        },
+        mealStats: {
+          logged: mealLogs.length,
+          // mealsPerDay lives on DietaryPreference, not UserProfile
+          target: (user.dietaryPreference?.mealsPerDay ?? 3) * 7,
+          complianceRate: compliance,
+        },
+        achievements,
+      };
+    }
 
-    // Calculate weekly compliance (% of days hitting macro targets)
-    const weeklyCompliance = await this.calculateCompliance(userId, weekAgo, now);
+    //Daily breakdown for the past week
+    async getWeeklyCompliance(userId: string) {
+      const now = new Date();
+      const weekAgo = new Date(now.getTime() - 7 * DAY_MS);
 
-    // Get calorie summaries
-    const mealSummary = await this.getMealSummary(userId, weekAgo, now);
-    const macroSummary = await this.getMacroSummary(userId, weekAgo, now);
+      const [mealLogs, target] = await Promise.all([
+        this.prisma.mealLog.findMany({
+          where: { userId, mealDate: { gte: weekAgo, lte: now } },
+          orderBy: { mealDate: 'asc' },
+        }),
+        this.prisma.userTarget.findUnique({ where: { userId } }),
+      ]);
 
-    // Workout stats
-    const workoutStats = {
-      completed: user.workoutSessions.length,
-      target: user.profile?.daysPerWeek || 4,
-      totalMinutes: user.workoutSessions.reduce(
-        (sum, s) => sum + (s.durationMinutes || 0),
-        0
-      ),
-      averageRPE: this.calculateAverageRPE(user.workoutSessions),
-    };
+      const targetCalories = target?.targetCalories ?? DEFAULT_CALORIES;
 
-    // Meal stats
-    const mealStats = {
-      logged: user.mealLogs.length,
-      target: user.profile?.mealsPerDay || 3 * 7, // 3 meals per day * 7 days
-      complianceRate: weeklyCompliance,
-    };
-
-    // Get achievements
-    const achievements = await this.getAchievements(userId);
-
-    return {
-      weeklyCompliance,
-      caloriesBurned: mealSummary.totalCalories,
-      caloriesTarget: user.target?.targetCalories || 2500,
-      macros: macroSummary,
-      workoutStats,
-      mealStats,
-      achievements,
-    };
-  }
-
-  /**
-   * Calculate weekly compliance rate
-   * Compliance = % of days where user hit macro targets (within 10% tolerance)
-   */
-  private async calculateCompliance(
-    userId: string,
-    startDate: Date,
-    endDate: Date
-  ): Promise<number> {
-    const mealLogs = await this.prisma.mealLog.findMany({
-      where: {
-        userId,
-        mealDate: { gte: startDate, lte: endDate },
-      },
-    });
-
-    if (mealLogs.length === 0) return 0;
-
-    // Group by day
-    const dayMap = new Map<string, typeof mealLogs>();
-    mealLogs.forEach((log) => {
-      const day = log.mealDate.toISOString().split('T')[0];
-      if (!dayMap.has(day)) dayMap.set(day, []);
-      dayMap.get(day)!.push(log);
-    });
-
-    const user = await this.prisma.user.findUniqueOrThrow({
-      where: { id: userId },
-      select: { target: true },
-    });
-
-    if (!user.target) return 0;
-
-    // Check compliance per day (within 10% of target)
-    let compliantDays = 0;
-    dayMap.forEach((logs) => {
-      const dayCalories = logs.reduce((sum, log) => sum + log.calories, 0);
-      const tolerance = user.target!.targetCalories * 0.1; // 10% tolerance
-
-      if (
-        dayCalories >= user.target!.targetCalories - tolerance &&
-        dayCalories <= user.target!.targetCalories + tolerance
-      ) {
-        compliantDays++;
+      const byDay = new Map<string, { calories: number; mealCount: number }>();
+      for (const log of mealLogs) {
+        const key = dayKey(log.mealDate);
+        const entry = byDay.get(key) ?? { calories: 0, mealCount: 0 };
+        entry.calories += log.caloriesLogged;
+        entry.mealCount += 1;
+        byDay.set(key, entry);
       }
-    });
 
-    return (compliantDays / dayMap.size) * 100;
-  }
+      return Array.from(byDay.entries()).map(([date, data]) => ({
+        date,
+        calories: data.calories,
+        target: targetCalories,
+        compliant: isCompliant(data.calories, targetCalories),
+        mealCount: data.mealCount,
+      }));
+    }
 
-  /**
-   * Get weekly meal summary
-   */
-  private async getMealSummary(
-    userId: string,
-    startDate: Date,
-    endDate: Date
-  ) {
-    const mealLogs = await this.prisma.mealLog.findMany({
-      where: {
-        userId,
-        mealDate: { gte: startDate, lte: endDate },
-      },
-    });
+    ///Daily TOTALS for the last N days (1-90)
+    async getProgressTrend(userId: string, days: number = 7) {
+      const safeDays = Math.min(Math.max(Math.trunc(days) || 7, 1), 90);
+      const now = new Date();
+      const startDate = new Date(now.getTime() - safeDays * DAY_MS);
 
-    const totalCalories = mealLogs.reduce((sum, log) => sum + log.calories, 0);
+      const mealLogs = await this.prisma.mealLog.findMany({
+        where: { userId, mealDate: { gte: startDate, lte: now } },
+        orderBy: { mealDate: 'asc' },
+      });
 
-    return { totalCalories, mealCount: mealLogs.length };
-  }
-
-  /**
-   * Get weekly macro summary
-   */
-  private async getMacroSummary(
-    userId: string,
-    startDate: Date,
-    endDate: Date
-  ) {
-    const mealLogs = await this.prisma.mealLog.findMany({
-      where: {
-        userId,
-        mealDate: { gte: startDate, lte: endDate },
-      },
-    });
-
-    const user = await this.prisma.user.findUniqueOrThrow({
-      where: { id: userId },
-      select: { target: true },
-    });
-
-    const totals = {
-      protein: mealLogs.reduce((sum, log) => sum + log.proteinG, 0),
-      carbs: mealLogs.reduce((sum, log) => sum + log.carbsG, 0),
-      fat: mealLogs.reduce((sum, log) => sum + log.fatG, 0),
-    };
-
-    return {
-      proteinCurrent: Math.round(totals.protein),
-      proteinTarget: user.target?.targetProteinG || 150,
-      carbsCurrent: Math.round(totals.carbs),
-      carbsTarget: user.target?.targetCarbsG || 250,
-      fatCurrent: Math.round(totals.fat),
-      fatTarget: user.target?.targetFatG || 70,
-    };
-  }
-
-  /**
-   * Calculate average RPE from workout sessions
-   */
-  private calculateAverageRPE(sessions: any[]): number {
-    if (sessions.length === 0) return 0;
-
-    // TODO: Get RPE from session exercise logs
-    // This is placeholder - actual RPE comes from SessionExerciseLog
-    return 6.5;
-  }
-
-  /**
-   * Get weekly compliance details (daily breakdown)
-   */
-  async getWeeklyCompliance(userId: string) {
-    const now = new Date();
-    const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-
-    const mealLogs = await this.prisma.mealLog.findMany({
-      where: {
-        userId,
-        mealDate: { gte: weekAgo, lte: now },
-      },
-      orderBy: { mealDate: 'asc' },
-    });
-
-    const user = await this.prisma.user.findUniqueOrThrow({
-      where: { id: userId },
-      select: { target: true },
-    });
-
-    // Group by day
-    const dayMap = new Map<string, { calories: number; logs: number }>();
-    mealLogs.forEach((log) => {
-      const day = log.mealDate.toISOString().split('T')[0];
-      if (!dayMap.has(day)) dayMap.set(day, { calories: 0, logs: 0 });
-      const existing = dayMap.get(day)!;
-      existing.calories += log.calories;
-      existing.logs += 1;
-    });
-
-    const tolerance = (user.target?.targetCalories || 2500) * 0.1;
-
-    return Array.from(dayMap.entries()).map(([date, data]) => ({
-      date,
-      calories: data.calories,
-      target: user.target?.targetCalories || 2500,
-      compliant:
-        data.calories >= (user.target?.targetCalories || 2500) - tolerance &&
-        data.calories <= (user.target?.targetCalories || 2500) + tolerance,
-      mealCount: data.logs,
-    }));
-  }
-
-  /**
-   * Get progress trend (7-day or 30-day)
-   */
-  async getProgressTrend(userId: string, days: number = 7) {
-    const now = new Date();
-    const startDate = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
-
-    const mealLogs = await this.prisma.mealLog.findMany({
-      where: {
-        userId,
-        mealDate: { gte: startDate, lte: now },
-      },
-      orderBy: { mealDate: 'asc' },
-    });
-
-    // Group by day and calculate daily average
-    const dayMap = new Map<
-      string,
-      { calories: number; protein: number; count: number }
-    >();
-
-    mealLogs.forEach((log) => {
-      const day = log.mealDate.toISOString().split('T')[0];
-      if (!dayMap.has(day)) {
-        dayMap.set(day, { calories: 0, protein: 0, count: 0 });
+      const byDay = new Map<string, { calories: number; protein: number; count: number }>();
+      for (const log of mealLogs) {
+        const key = dayKey(log.mealDate);
+        const entry = byDay.get(key) ?? { calories: 0, protein: 0, count: 0 };
+        entry.calories += log.caloriesLogged;
+        entry.protein += log.proteinLogged;
+        entry.count += 1;
+        byDay.set(key, entry);
       }
-      const existing = dayMap.get(day)!;
-      existing.calories += log.calories;
-      existing.protein += log.proteinG;
-      existing.count += 1;
-    });
 
-    return Array.from(dayMap.entries()).map(([date, data]) => ({
-      date,
-      caloriesPerDay: Math.round(data.calories / data.count),
-      proteinPerDay: Math.round(data.protein / data.count),
-      mealCount: data.count,
-    }));
+      return Array.from(byDay.entries()).map(([date, data]) => ({
+        date,
+        caloriesPerDay: Math.round(data.calories),
+        proteinPerDay: Math.round(data.protein),
+        mealCount: data.count,
+      }));
+    }
+
+    ///Achievement badges. Icon names match the Flutter IconType enum
+    async getAchievements(userId: string) {
+      const now = new Date();
+      const since = new Date(now.getTime() - 45 * DAY_MS);
+
+      const [user, mealCount, recentMeals, recentWorkouts, progressedExercises] = await Promise.all([
+        this.prisma.user.findUniqueOrThrow({
+          where: { id: userId },
+          select: { createdAt: true },
+        }),
+        this.prisma.mealLog.count({ where: { userId } }),
+        this.prisma.mealLog.findMany({
+          where: { userId, mealDate: { gte: since } },
+          select: { mealDate: true },
+        }),
+        this.prisma.workoutSession.findMany({
+          where: { userId, workoutDate: { gte: since } },
+          select: { workoutDate: true },
+        }),
+        this.prisma.workoutProgression.findMany({
+          where: { userId },
+          distinct: ['exerciseId'],
+          select: { exerciseId: true },
+        }),
+      ]);
+
+      const streak = currentStreak(
+        [...recentMeals.map((m) => m.mealDate), ...recentWorkouts.map((w) => w.workoutDate)],
+        now,
+      );
+      const hasActivity = mealCount > 0 || recentWorkouts.length > 0;
+      const accountAgeDays = (now.getTime() - user.createdAt.getTime()) / DAY_MS;
+      const progressions = progressedExercises.length;
+
+      return [
+        {
+          id: 'week_1',
+          label: 'Week 1',
+          description: 'Stay active through your first week',
+          icon: 'week',
+          unlocked: hasActivity && accountAgeDays >= 7,
+        },
+        {
+          id: 'streak_30',
+          label: '30-Day Streak',
+          description: `${Math.min(streak, 30)}/30 days in a row`,
+          icon: 'streak',
+          unlocked: streak >= 30,
+        },
+        {
+          id: 'meals_50',
+          label: '50 Meals',
+          description: `${Math.min(mealCount, 50)}/50 meals logged`,
+          icon: 'meals',
+          unlocked: mealCount >= 50,
+        },
+        {
+          id: 'progressions_10',
+          label: '10 Progressions',
+          description: `${Math.min(progressions, 10)}/10 exercises`,
+          icon: 'progressions',
+          unlocked: progressions >= 10,
+        },
+      ];
+    }
   }
-
-  /**
-   * Get user's achievement badges
-   */
-  async getAchievements(userId: string) {
-    const user = await this.prisma.user.findUniqueOrThrow({
-      where: { id: userId },
-      include: {
-        workoutSessions: true,
-        mealLogs: true,
-        progressions: true,
-      },
-    });
-
-    const achievements = [];
-
-    // Achievement 1: First week
-    if (user.workoutSessions.length > 0 || user.mealLogs.length > 0) {
-      achievements.push({
-        id: 'week_1',
-        label: 'Week 1',
-        description: 'Complete your first week',
-        icon: 'week',
-        unlocked: true,
-      });
-    }
-
-    // Achievement 2: 30-day streak
-    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-    const recentLogs = user.mealLogs.filter(
-      (log) => log.mealDate >= thirtyDaysAgo
-    );
-    if (recentLogs.length >= 21) {
-      // 3 meals/day for 7 days
-      achievements.push({
-        id: 'streak_30',
-        label: '30-Day Streak',
-        description: 'Log consistently for 30 days',
-        icon: 'streak',
-        unlocked: true,
-      });
-    } else {
-      achievements.push({
-        id: 'streak_30',
-        label: '30-Day Streak',
-        description: 'Log consistently for 30 days',
-        icon: 'streak',
-        unlocked: false,
-      });
-    }
-
-    // Achievement 3: 50 meals logged
-    if (user.mealLogs.length >= 50) {
-      achievements.push({
-        id: 'meals_50',
-        label: '50 Meals',
-        description: 'Log 50 meals',
-        icon: 'meals',
-        unlocked: true,
-      });
-    } else {
-      achievements.push({
-        id: 'meals_50',
-        label: '50 Meals',
-        description: `${user.mealLogs.length}/50 meals logged`,
-        icon: 'meals',
-        unlocked: false,
-      });
-    }
-
-    // Achievement 4: Multiple progressions
-    if (user.progressions.length >= 10) {
-      achievements.push({
-        id: 'progressions_10',
-        label: '10 Progressions',
-        description: 'Progress on 10 different exercises',
-        icon: 'progressions',
-        unlocked: true,
-      });
-    } else {
-      achievements.push({
-        id: 'progressions_10',
-        label: '10 Progressions',
-        description: `${user.progressions.length}/10 exercises`,
-        icon: 'progressions',
-        unlocked: false,
-      });
-    }
-
-    return achievements;
-  }
-}
